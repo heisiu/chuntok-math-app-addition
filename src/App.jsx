@@ -64,7 +64,8 @@ const calculateCarryCount = (num1, num2) => {
   return carries;
 };
 
-const generateAdditionQuestion = (digitA, digitB, allowCarry, carryCountReq) => {
+// ★ 關鍵更新：加入 layoutMode 參數，如果是直式，強制大數在上方
+const generateAdditionQuestion = (digitA, digitB, allowCarry, carryCountReq, layoutMode) => {
   let attempts = 0;
   while (attempts < 500) {
     attempts++;
@@ -74,7 +75,16 @@ const generateAdditionQuestion = (digitA, digitB, allowCarry, carryCountReq) => 
     const maxB = Math.pow(10, digitB) - 1;
     let n1 = Math.floor(Math.random() * (maxA - minA + 1)) + minA;
     let n2 = Math.floor(Math.random() * (maxB - minB + 1)) + minB;
-    if (Math.random() > 0.5) [n1, n2] = [n2, n1];
+    
+    // 原本：隨機交換 (橫式保持這樣很好)
+    // 新增：如果是直式 (vertical)，強制 n1 >= n2 (大數在上方)
+    if (layoutMode === 'vertical') {
+        if (n1 < n2) [n1, n2] = [n2, n1];
+    } else {
+        // 橫式隨機交換，增加多樣性
+        if (Math.random() > 0.5) [n1, n2] = [n2, n1];
+    }
+
     const actualCarries = calculateCarryCount(n1, n2);
     if (!allowCarry) {
       if (actualCarries === 0) return { num1: n1, num2: n2, ans: n1 + n2 };
@@ -183,7 +193,6 @@ export default function App() {
 
   useEffect(() => { setCurrentQuote(getRandomQuote()); }, [view]);
 
-  // ★ 自動抓取資料：進入結果頁、老師頁或年級改變時
   useEffect(() => {
     if (user && (view === 'result' || view === 'teacher')) {
         fetchGradeData(studentInfo.grade);
@@ -215,7 +224,6 @@ export default function App() {
     
     let filtered = [...rawGradeData];
     
-    // 寬鬆篩選：只要位數設定相同即可，進位設定若無則視為通過 (相容舊資料)
     filtered = filtered.filter(item => 
       item.digits && item.digits.a === digitConfig.a && item.digits.b === digitConfig.b &&
       (item.carryConfig ? item.carryConfig.allow === carryConfig.allow : true)
@@ -227,7 +235,6 @@ export default function App() {
       filtered = filtered.filter(item => getClassName(item) === filterClass);
     }
 
-    // 排序：分數高 > 耗時短 > 時間新
     filtered.sort((a, b) => {
       if (b.score !== a.score) return b.score - a.score;
       const durationA = a.duration || 99999;
@@ -258,7 +265,6 @@ export default function App() {
         timestamp: serverTimestamp(), 
         userId: user.uid
       });
-      // 存檔成功後，再次抓取以更新排行榜
       await fetchGradeData(studentInfo.grade);
     } catch (error) { console.error("上傳失敗", error); }
   };
@@ -299,7 +305,8 @@ export default function App() {
   const startGame = () => {
     const newQuestions = [];
     for (let i = 0; i < questionCount; i++) {
-      const q = generateAdditionQuestion(digitConfig.a, digitConfig.b, carryConfig.allow, carryConfig.count);
+      // ★ 更新：傳入 layoutMode 給生成函數
+      const q = generateAdditionQuestion(digitConfig.a, digitConfig.b, carryConfig.allow, carryConfig.count, layoutMode);
       let options = [];
       if (gameMode === 'mc') {
         const opts = new Set([q.ans]);
@@ -331,7 +338,6 @@ export default function App() {
       setScore(currentScore); setCombo(currentCombo); setMaxCombo(currentMaxCombo); setFeedback('correct');
     } else { currentCombo = 0; setCombo(0); setFeedback('wrong'); }
     
-    // ★ 關鍵修復：改為 async/await，確保先存檔，再切換 View
     setTimeout(async () => {
       if (currentQuestionIndex + 1 < questions.length) {
         setCurrentQuestionIndex(prev => prev + 1); setUserAnswer(''); setFeedback(null);
@@ -339,10 +345,8 @@ export default function App() {
         const endTime = Date.now();
         const durationSeconds = Math.round((endTime - startTime) / 1000);
         setGameDuration(durationSeconds);
-        
-        // 先切換視圖，提升 UX (感覺不卡頓)，同時後台開始存檔
-        await saveResult(currentScore, currentMaxCombo, durationSeconds); 
         setView('result'); 
+        await saveResult(currentScore, currentMaxCombo, durationSeconds); 
       }
     }, 2000);
   };
@@ -754,7 +758,6 @@ export default function App() {
     );
   };
 
-  // ★ 完全復刻乘法 App 的 renderResult 介面
   const renderResult = () => {
     const resultMsg = getFeedback(score, questionCount); 
     const percentage = Math.round((score / questionCount) * 100);
@@ -762,7 +765,6 @@ export default function App() {
     
     return (
       <div className="flex flex-col h-full w-full animate-fade-in">
-        {/* 分數卡片區 - 復刻乘法 App */}
         <div className="text-center mb-6">
           <h2 className="text-3xl font-black text-slate-800 mb-4">{resultMsg}</h2>
           <div className="flex gap-3 justify-center">
@@ -781,21 +783,17 @@ export default function App() {
           </div>
         </div>
 
-        {/* 龍虎榜 */}
         <div className="flex-1 bg-white rounded-3xl shadow-xl border border-slate-100 overflow-hidden flex flex-col">
-          {/* Header */}
           <div className="p-4 border-b border-slate-100 flex justify-between items-center bg-slate-50/50">
             <div className="flex items-center gap-2">
               <TrendingUp className="w-5 h-5 text-indigo-500" />
               <span className="font-bold text-slate-700">{studentInfo.grade}年級龍虎榜</span>
             </div>
-            {/* 題型標籤 - 灰色底 */}
             <span className="text-xs font-mono font-bold bg-white px-2 py-1 rounded border border-slate-200 text-slate-500">
               {digitConfig.a}位+{digitConfig.b}位 | {carryStr}
             </span>
           </div>
           
-          {/* 篩選器 */}
           <div className="p-2 border-b border-slate-100">
              <select 
                value={filterClass} 
@@ -808,7 +806,6 @@ export default function App() {
              </select>
           </div>
 
-          {/* 排行榜列表 */}
           <div className="flex-1 overflow-y-auto p-2 space-y-2 custom-scrollbar">
             {leaderboard.length === 0 ? (
               <div className="h-full flex flex-col items-center justify-center text-slate-400 gap-2">
@@ -823,7 +820,6 @@ export default function App() {
                     isMe ? 'bg-indigo-50 border-indigo-200' : 'bg-white border-slate-100'
                   }`}>
                     <div className="flex items-center gap-3">
-                      {/* 排名圈圈：金、銀、銅、藍 */}
                       <div className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold text-white ${
                         idx === 0 ? 'bg-amber-400' : idx === 1 ? 'bg-slate-400' : idx === 2 ? 'bg-orange-400' : 'bg-indigo-100 text-indigo-500'
                       }`}>
@@ -837,7 +833,6 @@ export default function App() {
                         <span className="text-[10px] text-slate-400 font-mono">{formatTime(entry.duration)}</span>
                       </div>
                     </div>
-                    {/* 分數顯示 */}
                     <div className="font-mono font-bold text-indigo-600 text-lg">{entry.score}</div>
                   </div>
                 )
